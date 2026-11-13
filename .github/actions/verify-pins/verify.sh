@@ -115,20 +115,23 @@ gh_get() {
 }
 
 # Resolve a tag to the commit it points at, following annotated tags through to
-# the underlying commit. Same exit convention as gh_get.
+# the underlying commit. Also return the original object SHA: a workflow may
+# pin the annotated tag object rather than its commit. Same exit convention as
+# gh_get; neither SHA is returned unless resolution succeeds.
 resolve_tag() {
-  local repo="$1" tag="$2" body sha type rc
+  local repo="$1" tag="$2" body sha object_sha type rc
   body=$(gh_get "repos/${repo}/git/ref/tags/${tag}"); rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
 
   sha=$(printf '%s' "$body" | jq -r '.object.sha')
+  object_sha="$sha"
   type=$(printf '%s' "$body" | jq -r '.object.type')
   if [ "$type" = "tag" ]; then
     body=$(gh_get "repos/${repo}/git/tags/${sha}"); rc=$?
     [ "$rc" -eq 0 ] || return "$rc"
     sha=$(printf '%s' "$body" | jq -r '.object.sha')
   fi
-  printf '%s' "$sha"
+  printf '%s %s' "$sha" "$object_sha"
 }
 
 # Confirm the referenced action or reusable workflow exists at a commit.
@@ -293,7 +296,7 @@ while IFS=$'\x1f' read -r repo subpath ref tag class ref_kind files; do
       ;;
   esac
 
-  actual=$(resolve_tag "$repo" "$tag"); rc=$?
+  resolved=$(resolve_tag "$repo" "$tag"); rc=$?
 
   if [ "$rc" -eq 2 ]; then
     emit warning "- \`${display}@${short}\` could not be resolved against tag \`${tag}\` upstream (in ${files})"
@@ -309,7 +312,8 @@ while IFS=$'\x1f' read -r repo subpath ref tag class ref_kind files; do
     continue
   fi
 
-  if sha_matches "$ref" "$actual"; then
+  read -r actual tag_object <<< "$resolved"
+  if sha_matches "$ref" "$actual" || sha_matches "$ref" "$tag_object"; then
     continue
   fi
 

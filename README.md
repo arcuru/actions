@@ -414,6 +414,8 @@ still mean what they said, the other checks what the workflows do with them.
 Run the update-report regressions with `uv run tests/test_update_reports.py`.
 They execute the workflow and composite shell steps with stubbed `nix`, `git`, and `gh`, including large UTF-8 logs, shell metacharacters, update failures, and PR create/edit paths.
 No workflows run on GitHub and no branches are pushed by these tests.
+Run the pin-verifier regressions with `uv run tests/test_verify_pins.py` (requires `bash` and `jq`).
+They stub `gh` to check annotated-tag and commit pins, re-pointing, and lookup failures without network requests.
 The actionlint command in [CI](.github/workflows/ci.yml) checks all reusable workflows.
 
 ## Releases
