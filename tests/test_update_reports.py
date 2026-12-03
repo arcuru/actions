@@ -77,7 +77,7 @@ esac
 ''')
         self.write_stub("git", '''
 case "$*" in
-  'diff --stat Cargo.lock') cat "$TEST_DIFF" ;;
+  'diff --shortstat -- Cargo.lock') cat "$TEST_DIFF" ;;
   'diff --quiet -- Cargo.lock') exit 0 ;;
   *) echo "unexpected git invocation: $*" >&2; exit 99 ;;
 esac
@@ -105,7 +105,7 @@ esac
         self.cargo = load_steps(".github/workflows/cargo-update.yml", "cargo-update")
         self.flake = load_steps(".github/workflows/flake-update.yml", "flake-update")
         self.composite = load_steps(".github/actions/commit-and-pr/action.yml")
-        Path(self.env["TEST_DIFF"]).write_text(" Cargo.lock | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n")
+        Path(self.env["TEST_DIFF"]).write_text(" 1 file changed, 1 insertion(+), 1 deletion(-)\n")
 
     def write_stub(self, name, source):
         path = self.bin / name
@@ -155,37 +155,31 @@ esac
         result = self.successful_step(self.cargo, "Run cargo update")
         self.assertEqual(result.stdout, log.encode())
         self.assertEqual(self.output.read_text(), "")
-        self.successful_step(self.cargo, "Capture diff stats")
         self.successful_step(self.cargo, "Generate PR body")
         body = self.post_body(self.cargo)
         self.assertEqual((self.runner / "cargo-update.txt").read_text(), log)
         self.assertNotIn("NIX_BUILD_NOISE", body)
-        self.assertIn("Cargo.lock | 2 +-", body)
+        self.assertIn("1 file changed, 1 insertion(+), 1 deletion(-)", body)
         return body
 
-    def test_cargo_small_report_is_literal(self):
-        body = self.cargo_body("Updating dependencies\n" + PAYLOAD)
-        self.assertIn(PAYLOAD, body)
-        self.assertNotIn("truncated", body)
+    def test_cargo_small_report_stays_in_log_and_body_links_run(self):
+        log = "Updating dependencies\n" + PAYLOAD
+        body = self.cargo_body(log)
+        self.assertIn(f"[workflow run log]({RUN_URL})", body)
+        self.assertNotIn("Updating dependencies", body)
+        self.assertNotIn(PAYLOAD, body)
         calls = Path(self.env["TEST_GH_CALLS"]).read_text()
         self.assertIn("--head\ndeps/test-update-2026-10-03\n--base\nmain\n", calls)
         self.assertIn("--label\ndependencies\n--label\non-hold\n", calls)
 
-    def test_cargo_output_cannot_execute_shell_commands(self):
-        command = ': "$(touch INJECTED)" "`touch INJECTED`"; :\n'
-        body = self.cargo_body(command)
-        self.assertIn(command, body)
-
-    def test_cargo_large_utf8_report_is_bounded_without_losing_full_log(self):
-        body = self.cargo_body("Updating café → package\n" * 15000 + PAYLOAD)
-        self.assertIn(PAYLOAD, body)
-        self.assertIn("truncated", body)
-        self.assertIn(RUN_URL, body)
-
-    def test_cargo_large_single_line_report(self):
-        body = self.cargo_body("é" * 150000 + "\n" + PAYLOAD)
-        self.assertIn(PAYLOAD, body)
-        self.assertIn("truncated", body)
+    def test_cargo_oversize_report_stays_in_log_and_body_links_run(self):
+        line = "Updating café → package\n"
+        log = line * 15000 + PAYLOAD
+        self.assertGreater(len(log), 65536)
+        body = self.cargo_body(log)
+        self.assertIn(f"[workflow run log]({RUN_URL})", body)
+        self.assertNotIn(line, body)
+        self.assertNotIn(PAYLOAD, body)
 
     def test_flake_log_is_not_in_pr_and_summary_is_literal(self):
         log = "NIX_BUILD_NOISE unpacking flake inputs\n" * 10000 + PAYLOAD
