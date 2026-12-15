@@ -449,7 +449,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("always()", self.publish)
         validation = self.workflow.split("\n  publish:\n")[0]
         self.assertIn("run: python3 .github/scripts/release.py validate", validation)
-        self.assertIn("python3 -m unittest discover", validation)
+        self.assertIn("run: nix run nixpkgs#uv -- run --locked --script .github/scripts/run_tests.py", validation)
         self.assertIn("nix run nixpkgs#actionlint", validation)
         self.assertNotIn("continue-on-error", self.workflow)
 

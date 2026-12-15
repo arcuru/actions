@@ -411,12 +411,17 @@ still mean what they said, the other checks what the workflows do with them.
 
 ## Local checks
 
-Run the update-report regressions with `uv run tests/test_update_reports.py`.
-They execute the workflow and composite shell steps with stubbed `nix`, `git`, and `gh`, including large UTF-8 logs, shell metacharacters, update failures, and PR create/edit paths.
-No workflows run on GitHub and no branches are pushed by these tests.
-Run the pin-verifier regressions with `uv run tests/test_verify_pins.py` (requires `bash` and `jq`).
-They stub `gh` to check annotated-tag and commit pins, re-pointing, and lookup failures without network requests.
-The actionlint command in [CI](.github/workflows/ci.yml) checks all reusable workflows.
+Run the same release, update-report, and pin-verifier regressions as [CI](.github/workflows/ci.yml):
+
+```sh
+uv run --locked --script .github/scripts/run_tests.py
+```
+
+The tests need Python 3.12+, Bash, Git, and jq. uv prepares the locked Python
+environment; once it is cached, add `--offline` after `uv run` to skip dependency
+downloads. The tests use temporary repositories and stub external commands for
+workflow, release, and pin checks. They don't run workflows on GitHub or push branches.
+CI also runs actionlint on the workflow YAML.
 
 ## Releases
 
@@ -436,12 +441,6 @@ an existing tag/release before continuing, can finish a tag-only publication, an
 refuses conflicting SHAs, notes or release metadata. It never moves tags or edits
 existing releases. Do not rerun against a different commit or delete a tag to
 work around a conflict; investigate it instead.
-
-Offline regression tests use temporary repositories and a strict publishing stub:
-
-```sh
-python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
-```
 
 Consumers should pin a full SHA *with* a matching published version comment so the
 `actions-update` workflow can bump them. The initial release PR requests v0.5.0;

@@ -46,8 +46,8 @@ jobs:
             -ignore '^specifying action "\$/[^"@]+" in invalid format because ref is missing\.' \
             .github/workflows/*.yml
 
-      - name: Offline release regression tests
-        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
+      - name: Offline regression tests
+        run: nix run nixpkgs#uv -- run --locked --script .github/scripts/run_tests.py
 
       - name: Validate version and release notes
         run: python3 .github/scripts/release.py validate
