@@ -73,7 +73,7 @@ jobs:
         id: audit
         run: |
           set +e
-          nix develop --command cargo deny check --config .config/deny.toml advisories \
+          nix develop --command cargo deny --config .config/deny.toml check advisories \
             2>&1 | tee "$REPORT"
           PIPE_STATUSES=("${PIPESTATUS[@]}")
           # A failed report write is an infrastructure error, not an advisory.
