@@ -14,4 +14,3 @@ permissions:
 jobs:
   call:
     uses: ./.github/workflows/dependency-hold.yml
-    secrets: inherit
