@@ -1,12 +1,19 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["pyyaml>=6,<7"]
+# ///
 """Offline verifier regressions: uv run tests/test_verify_pins.py."""
 
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+
+import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,8 +24,48 @@ REPO = "snapcore/action-build"
 
 
 class VerifyPins(unittest.TestCase):
+    def composite_output(self, action, step_id, output, inputs, root, env):
+        action_path = ROOT / ".github/actions" / action
+        spec = yaml.load((action_path / "action.yml").read_text(), Loader=yaml.BaseLoader)
+        step = next(step for step in spec["runs"]["steps"] if step.get("id") == step_id)
+        self.assertEqual(step["shell"], "bash")
+        self.assertNotIn("${{", step["run"])
+        step_env = {}
+        for key, value in step["env"].items():
+            binding = re.fullmatch(r"\$\{\{\s*inputs\.([\w-]+)\s*\}\}", value)
+            self.assertIsNotNone(binding, value)
+            step_env[key] = inputs[binding[1]]
+        output_file = Path(env["GITHUB_OUTPUT"])
+        output_file.write_text("")
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+            cwd=root, env={**env, **step_env, "GITHUB_ACTION_PATH": str(action_path)},
+            text=True, capture_output=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        # Resolve just this composite's step output, not general Actions expressions.
+        value = spec["outputs"][output]["value"]
+        binding = re.fullmatch(r"\$\{\{\s*steps\.([\w-]+)\.outputs\.([\w-]+)\s*\}\}", value)
+        self.assertIsNotNone(binding, value)
+        self.assertEqual(binding[1], step_id)
+        outputs = {}
+        lines = iter(output_file.read_text().splitlines())
+        for line in lines:
+            if "<<" in line:
+                key, delimiter = line.split("<<", 1)
+                data = []
+                while (line := next(lines)) != delimiter:
+                    data.append(line)
+                outputs[key] = "\n".join(data)
+            else:
+                key, value = line.split("=", 1)
+                outputs[key] = value
+        self.assertIn(binding[2], outputs, f"{action} exports {output} via {binding[2]}")
+        return outputs[binding[2]], result.stdout
+
     def verify(self, pin, *, annotated=True, target=COMMIT, tag_object=TAG_OBJECT,
-               tag="v1.3.0", peel_error=None, ref_error=None):
+               tag="v1.3.0", peel_error=None, ref_error=None, scan=False):
         with tempfile.TemporaryDirectory(prefix="verify-pins-") as temp:
             root = Path(temp)
             bin_dir = root / "bin"
@@ -61,15 +108,35 @@ print(json.dumps(response))
                      "ref": pin, "tag": tag, "ref_kind": "sha",
                      "class": "immutable" if tag == "v1.3.0" else "mutable",
                      "file": ".github/workflows/publish.yml"}]
-            result = subprocess.run(
-                ["bash", str(ROOT / ".github/actions/verify-pins/verify.sh")],
-                input=json.dumps(pins), text=True, capture_output=True, timeout=15,
-                env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                     "TEST_ROOT": temp, "RUNNER_TEMP": temp,
-                     "GITHUB_OUTPUT": str(root / "output"),
-                     "GITHUB_REPOSITORY": "", "HEAD_REF": "", "GITHUB_SHA": ""},
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                   "TEST_ROOT": temp, "RUNNER_TEMP": temp,
+                   "GITHUB_OUTPUT": str(root / "output"),
+                   "GITHUB_REPOSITORY": "", "HEAD_REF": "", "GITHUB_SHA": ""}
+            if scan:
+                workflow = root / pins[0]["file"]
+                workflow.parent.mkdir(parents=True)
+                workflow.write_text(
+                    "jobs:\n  demo:\n    runs-on: ubuntu-latest\n    steps:\n"
+                    f"      - uses: {REPO}@{pin} # {tag}\n"
+                )
+                scanned, _ = self.composite_output(
+                    "scan-pins", "scan", "pins",
+                    {"github-token": "", "repository": "", "ref": ""}, root, env,
+                )
+                status, report = self.composite_output(
+                    "verify-pins", "verify", "status",
+                    {"github-token": "", "pins": scanned, "head-ref": ""}, root, env,
+                )
+                outputs = {"status": status}
+            else:
+                result = subprocess.run(
+                    ["bash", str(ROOT / ".github/actions/verify-pins/verify.sh")],
+                    input=json.dumps(pins), text=True, capture_output=True, timeout=15, env=env,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                output = (root / "output").read_text().split("report<<", 1)[0]
+                outputs = dict(line.split("=", 1) for line in output.splitlines())
+                report = result.stdout
             calls = [json.loads(line) for line in (root / "calls").read_text().splitlines()]
             expected = [["api", f"repos/{REPO}/contents/action.yml?ref={pin}"],
                         ["api", ref_path]]
@@ -77,8 +144,14 @@ print(json.dumps(response))
                 expected.append(["api", peel_path])
             expected.append(["api", advisory_path])
             self.assertEqual(calls, expected)
-            output = (root / "output").read_text().split("report<<", 1)[0]
-            return dict(line.split("=", 1) for line in output.splitlines()), result.stdout
+            return outputs, report
+
+    def test_scan_to_verify_exports_status(self):
+        for tag_object, target, expected in ((TAG_OBJECT, COMMIT, "ok"),
+                                             (OTHER, "b" * 40, "critical")):
+            with self.subTest(expected=expected):
+                output, report = self.verify(TAG_OBJECT, tag_object=tag_object, target=target, scan=True)
+                self.assertEqual(output["status"], expected, report)
 
     def test_annotated_tag_object_and_commit_pins_are_equivalent(self):
         for sha in (TAG_OBJECT, COMMIT):
