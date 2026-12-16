@@ -143,6 +143,7 @@ on:
 
 permissions:
   contents: read
+  issues: write  # Create or update security advisory issues.
 
 jobs:
   audit:
@@ -444,8 +445,10 @@ python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
 ```
 
 Consumers should pin a full SHA *with* a matching published version comment so the
-`actions-update` workflow can bump them. The initial release PR requests v0.5.0;
-its release commit is determined only after merge and successful main validation.
+`actions-update` workflow can bump them. Maintainers do not need to re-pin
+`scan-pins` or `verify-pins` when cutting a release: `actions-audit` and
+`update-hold` use [self-repository references][self-syntax] (`$/`) to load both
+actions from the commit of the reusable workflow.
 
 Breaking changes (input renames, removed secrets, schema changes) bump the major version. Most updates are SHA-pin bumps inside the reusable workflows or composite-action body changes — those don't require consumers to act.
 
@@ -453,7 +456,6 @@ Breaking changes (input renames, removed secrets, schema changes) bump the major
 
 - Pin verification only covers refs pinned to a SHA *with* a version comment. A pin with no comment cannot be compared against anything and is reported as a warning rather than checked.
 - Pin verification cannot detect a backdoor introduced by a legitimate maintainer in a normal release — no tag moves and no advisory exists. It detects tag tampering and published advisories, which is what the recent Actions compromises actually looked like.
-- `actions-audit` and `update-hold` reference the `scan-pins` / `verify-pins` actions by SHA. When cutting a release that changes those actions, re-pin those references to the release commit.
 - The `cargo-update` workflow assumes a single-package crate at the repo root (`Cargo.lock` only). Workspaces with multiple lockfiles need an extension.
 - `flake-update`'s per-input compare URL only works when the input source is a `github:` flake ref. Other types (`git+ssh://`, `path:`, `tarball:`) fall back to bare-SHA display.
 
