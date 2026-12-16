@@ -65,12 +65,21 @@ runs:
       run: |
         # inputs.files is space-separated; split into array for safe quoting
         read -ra FILES_ARR <<< "$INPUT_FILES"
-        if git diff --quiet -- "${FILES_ARR[@]}"; then
-          echo "changed=false" >> "$GITHUB_OUTPUT"
-          echo "No changes detected."
-        else
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-        fi
+        diff_status=0
+        git diff --quiet -- "${FILES_ARR[@]}" || diff_status=$?
+        case "$diff_status" in
+          0)
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No changes detected."
+            ;;
+          1)
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            ;;
+          *)
+            echo "git diff failed (exit $diff_status); stopping before staging or publishing." >&2
+            exit "$diff_status"
+            ;;
+        esac
 
     - name: Commit and push
       if: steps.check.outputs.changed == 'true'

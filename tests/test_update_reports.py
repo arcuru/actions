@@ -45,6 +45,8 @@ class UpdateReports(unittest.TestCase):
             "inputs.pr-body-file": "",
             "inputs.branch": "deps/test-update-2026-10-03",
             "inputs.files": "Cargo.lock",
+            "inputs.hold-days": "7",
+            "inputs.commit-message": "chore(deps): update dependencies",
             "inputs.pr-title": "chore(deps): update dependencies",
             "inputs.update-comment": "Updated with latest results.",
             "inputs.github-token": "fake-token",
@@ -59,6 +61,7 @@ class UpdateReports(unittest.TestCase):
             "TEST_LOG": str(self.root / "update.log"),
             "TEST_METADATA": str(self.root / "metadata.json"),
             "TEST_DIFF": str(self.root / "diff.txt"),
+            "TEST_COMMANDS": str(self.root / "commands.txt"),
             "TEST_GH_CALLS": str(self.root / "gh-calls.txt"),
             "TEST_GH_BODY": str(self.root / "posted-body.md"),
             "TEST_STATUS": "0",
@@ -76,13 +79,19 @@ case "$*" in
 esac
 ''')
         self.write_stub("git", '''
+printf 'git %s\\n' "$*" >> "$TEST_COMMANDS"
 case "$*" in
   'diff --shortstat -- Cargo.lock') cat "$TEST_DIFF" ;;
   'diff --quiet -- Cargo.lock') exit 0 ;;
+  'diff --quiet -- deps.lock nested/other.lock') exit "$TEST_DIFF_STATUS" ;;
+  'add -- deps.lock nested/other.lock') : ;;
+  'commit -m chore(deps): update dependencies') : ;;
+  'push --force-with-lease origin deps/test-update-2026-10-03') : ;;
   *) echo "unexpected git invocation: $*" >&2; exit 99 ;;
 esac
 ''')
         self.write_stub("gh", '''
+printf 'gh %s %s\\n' "$1" "$2" >> "$TEST_COMMANDS"
 printf '%s\\n' "$@" >> "$TEST_GH_CALLS"
 case "$1 $2" in
   'pr list') printf '%s' "$TEST_EXISTING_PR" ;;
@@ -272,11 +281,41 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(Path(self.env["TEST_GH_CALLS"]).exists())
 
-    def test_no_changes_still_skips_publish_steps(self):
-        self.successful_step(self.composite, "Check for changes")
-        self.assertEqual(self.output.read_text(), "changed=false\n")
-        for name in ["Commit and push", "Calculate hold date", "Create or update PR"]:
-            self.assertEqual(self.step(self.composite, name)["if"], "steps.check.outputs.changed == 'true'")
+    def test_diff_status_gates_publish_steps(self):
+        self.context["inputs.files"] = "deps.lock nested/other.lock"
+        commands = Path(self.env["TEST_COMMANDS"])
+        for diff_status, check_status, check_output in [
+            (0, 0, "changed=false\n"), (1, 0, "changed=true\n"), (128, 128, ""),
+        ]:
+            with self.subTest(diff_status=diff_status):
+                commands.write_text("")
+                self.output.write_text("")
+                self.env["TEST_DIFF_STATUS"] = str(diff_status)
+                result = self.run_step(self.composite, "Check for changes")
+                output = self.output.read_text()
+                # Model the runner's implicit success() and the actual step guards.
+                for step in self.composite[1:]:
+                    self.assertEqual(step["if"], "steps.check.outputs.changed == 'true'")
+                    if result.returncode == 0 and output == "changed=true\n":
+                        self.successful_step(self.composite, step["name"])
+
+                transcript = commands.read_text().splitlines()
+                print(f"diff={diff_status} check={result.returncode} output={output!r}\n"
+                      + "\n".join(transcript), flush=True)
+                expected = ["git diff --quiet -- deps.lock nested/other.lock"]
+                if diff_status == 1:
+                    expected += [
+                        "git add -- deps.lock nested/other.lock",
+                        "git commit -m chore(deps): update dependencies",
+                        "git push --force-with-lease origin deps/test-update-2026-10-03",
+                        "gh pr list",
+                        "gh pr create",
+                    ]
+                self.assertEqual(transcript, expected)
+                self.assertEqual(result.returncode, check_status, result.stderr.decode())
+                self.assertEqual(output, check_output)
+                if diff_status == 128:
+                    self.assertIn(b"git diff failed (exit 128)", result.stderr)
 
 
 if __name__ == "__main__":
