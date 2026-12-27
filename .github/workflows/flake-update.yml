@@ -101,38 +101,28 @@ jobs:
           BEFORE=/tmp/flake-metadata-before.json
           AFTER_JSON=$(nix flake metadata --json)
 
-          SUMMARY=""
+          jq -r --slurpfile before "$BEFORE" '
+            # Node IDs are snapshot-local; strings select direct inputs, not follows paths.
+            def locked_input($nodes; $name):
+              $nodes.root.inputs[$name] | strings | $nodes[.].locked;
 
-          for INPUT in $(echo "$AFTER_JSON" | jq -r '.locks.nodes.root.inputs | keys[]'); do
-            NODE=$(echo "$AFTER_JSON" | jq -r ".locks.nodes.root.inputs[\"$INPUT\"]")
-            if echo "$AFTER_JSON" | jq -e ".locks.nodes[\"$NODE\"].locked" > /dev/null 2>&1; then
-              AFTER_REV=$(echo "$AFTER_JSON" | jq -r ".locks.nodes[\"$NODE\"].locked.rev // empty")
-              AFTER_TYPE=$(echo "$AFTER_JSON" | jq -r ".locks.nodes[\"$NODE\"].locked.type // empty")
-              AFTER_OWNER=$(echo "$AFTER_JSON" | jq -r ".locks.nodes[\"$NODE\"].locked.owner // empty")
-              AFTER_REPO=$(echo "$AFTER_JSON" | jq -r ".locks.nodes[\"$NODE\"].locked.repo // empty")
-            else
-              continue
-            fi
-
-            BEFORE_REV=$(jq -r ".locks.nodes[\"$NODE\"].locked.rev // empty" "$BEFORE" 2>/dev/null)
-
-            if [ -n "$BEFORE_REV" ] && [ -n "$AFTER_REV" ] && [ "$BEFORE_REV" != "$AFTER_REV" ]; then
-              SHORT_BEFORE="${BEFORE_REV:0:7}"
-              SHORT_AFTER="${AFTER_REV:0:7}"
-              if [ "$AFTER_TYPE" = "github" ] && [ -n "$AFTER_OWNER" ] && [ -n "$AFTER_REPO" ]; then
-                COMPARE_URL="https://github.com/$AFTER_OWNER/$AFTER_REPO/compare/${BEFORE_REV}...${AFTER_REV}"
-                SUMMARY="${SUMMARY}- **${INPUT}**: [\`${SHORT_BEFORE}\` → \`${SHORT_AFTER}\`](${COMPARE_URL})\n"
-              else
-                SUMMARY="${SUMMARY}- **${INPUT}**: \`${SHORT_BEFORE}\` → \`${SHORT_AFTER}\`\n"
-              fi
-            fi
-          done
-
-          if [ -z "$SUMMARY" ]; then
-            SUMMARY="No input revisions changed (lock file metadata update only)."
-          fi
-
-          printf '%b\n' "$SUMMARY" > "$SUMMARY_FILE"
+            .locks.nodes as $after_nodes
+            | $before[0].locks.nodes as $before_nodes
+            | [($after_nodes.root.inputs // {} | keys[]) as $name
+               | (locked_input($before_nodes; $name).rev // "") as $old
+               | locked_input($after_nodes; $name) as $locked
+               | ($locked.rev // "") as $new
+               | select($old != "" and $new != "" and $old != $new)
+               | "`\($old[:7])` → `\($new[:7])`" as $short
+               | if $locked.type == "github" and ($locked.owner // "") != "" and ($locked.repo // "") != "" then
+                   "- **\($name)**: [\($short)](https://github.com/\($locked.owner)/\($locked.repo)/compare/\($old)...\($new))"
+                 else
+                   "- **\($name)**: \($short)"
+                 end]
+            | if length == 0 then "No input revisions changed (lock file metadata update only)."
+              else join("\n") + "\n"
+              end
+          ' <<< "$AFTER_JSON" > "$SUMMARY_FILE"
         env:
           SUMMARY_FILE: ${{ runner.temp }}/flake-update-summary.txt
 
