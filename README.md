@@ -412,15 +412,16 @@ still mean what they said, the other checks what the workflows do with them.
 
 ## Local checks
 
-Run the same release, update-report, and pin-verifier regressions as [CI](.github/workflows/ci.yml):
+Run the same release, setup-nix, update-report, and pin-verifier regressions as [CI](.github/workflows/ci.yml):
 
 ```sh
 uv run --locked --script .github/scripts/run_tests.py
 ```
 
-The tests need Python 3.12+, Bash, Git, and jq. uv prepares the locked Python
-environment; once it is cached, add `--offline` after `uv run` to skip dependency
-downloads. The tests use temporary repositories and stub external commands for
+The tests need Python 3.12+, Bash, Git, jq, and Nix (to parse the cache
+configuration offline). uv prepares the locked Python environment; once it is
+cached, add `--offline` after `uv run` to skip dependency downloads. The tests
+use temporary repositories and stub external commands for
 workflow, release, and pin checks. They don't run workflows on GitHub or push branches.
 CI also runs actionlint on the workflow YAML.
 

@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["pyyaml>=6,<7"]
 # ///
-"""Run both offline regression suites with one locked Python environment."""
+"""Run the offline regression suites with one locked Python environment."""
 
 from pathlib import Path
 import unittest
@@ -11,7 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SUITES = {
     ".github/scripts": ("test_release.py",),
-    "tests": ("test_update_reports.py", "test_verify_pins.py"),
+    "tests": ("test_setup_nix.py", "test_update_reports.py", "test_verify_pins.py"),
 }
 
 
