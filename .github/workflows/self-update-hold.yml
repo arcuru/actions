@@ -17,7 +17,6 @@ jobs:
     uses: ./.github/workflows/update-hold.yml # zizmor: ignore[self-repository]
     with:
       environment: automation
-    # Keep inheritance for the required PAT_TOKEN contract: the called job
-    # loads it from automation, so the caller cannot map it explicitly.
-    # The PAT lets label removal re-trigger the hold gate.
-    secrets: inherit
+    # The called job gets the PAT from automation so label removal re-triggers the hold gate.
+    secrets:
+      PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
