@@ -13,4 +13,5 @@ permissions:
 
 jobs:
   call:
-    uses: ./.github/workflows/dependency-hold.yml
+    # Same-commit call; ./ lets actionlint validate the called workflow's interface.
+    uses: ./.github/workflows/dependency-hold.yml # zizmor: ignore[self-repository]

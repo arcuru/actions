@@ -15,4 +15,5 @@ permissions:
 
 jobs:
   call:
-    uses: ./.github/workflows/actions-audit.yml
+    # Same-commit call; ./ lets actionlint validate the called workflow's interface.
+    uses: ./.github/workflows/actions-audit.yml # zizmor: ignore[self-repository]
