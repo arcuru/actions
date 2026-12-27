@@ -214,21 +214,62 @@ esac
         self.assertIn(PAYLOAD, body)
         self.assertEqual(path.read_text(), summary)
 
-    def test_flake_compare_summary_goes_to_file(self):
-        node = {"locked": {"rev": "b" * 40, "type": "github", "owner": "example", "repo": "flake"}}
-        before = {"locks": {"nodes": {"root": {"inputs": {"nixpkgs": "nixpkgs"}}, "nixpkgs": {"locked": {"rev": "a" * 40}}}}}
-        after = {"locks": {"nodes": {"root": before["locks"]["nodes"]["root"], "nixpkgs": node}}}
+    def flake_summary(self, before, after):
         before_path = self.root / "before.json"
-        before_path.write_text(json.dumps(before))
-        Path(self.env["TEST_METADATA"]).write_text(json.dumps(after))
-        # Isolate the existing fixed metadata path while executing the real script.
+        before_path.write_text(json.dumps({"locks": {"nodes": before}}))
+        Path(self.env["TEST_METADATA"]).write_text(json.dumps({"locks": {"nodes": after}}))
+        # Isolate the fixed metadata path while executing the real script.
         step = self.step(self.flake, "Generate input diff summary")
-        step["run"] = step["run"].replace("/tmp/flake-metadata-before.json", str(before_path))
-        self.successful_step(self.flake, "Generate input diff summary")
-        summary = (self.runner / "flake-update-summary.txt").read_text()
-        self.assertIn(f"https://github.com/example/flake/compare/{'a' * 40}...{'b' * 40}", summary)
-        self.assertIn("**nixpkgs**", summary)
+        run = step["run"]
+        step["run"] = run.replace("/tmp/flake-metadata-before.json", str(before_path))
+        try:
+            self.successful_step(self.flake, "Generate input diff summary")
+        finally:
+            step["run"] = run
         self.assertEqual(self.output.read_text(), "")
+        return (self.runner / "flake-update-summary.txt").read_text()
+
+    def test_flake_compare_summary_uses_root_input_names(self):
+        old_rev, new_rev, transitive_rev = "a" * 40, "b" * 40, "c" * 40
+        expected_change = (
+            "- **nixpkgs**: [`aaaaaaa` → `bbbbbbb`]"
+            f"(https://github.com/example/flake/compare/{old_rev}...{new_rev})\n\n"
+        )
+        for case, after_id, collision, after_rev, expected in [
+            ("stable", "nixpkgs", False, new_rev, expected_change),
+            ("renumbered", "nixpkgs_2", False, new_rev, expected_change),
+            ("reused", "nixpkgs_2", True, new_rev, expected_change),
+            ("reused unchanged", "nixpkgs_2", True, old_rev,
+             "No input revisions changed (lock file metadata update only).\n"),
+        ]:
+            with self.subTest(case=case):
+                before = {
+                    "root": {"inputs": {"nixpkgs": "nixpkgs", "crane": "crane"}},
+                    "nixpkgs": {"locked": {"rev": old_rev}},
+                    "crane": {"locked": {"rev": "d" * 40}},
+                }
+                if collision:
+                    before["crane"]["inputs"] = {"nixpkgs": after_id}
+                    before[after_id] = {"locked": {"rev": transitive_rev}}
+                after = {
+                    "root": {"inputs": {"nixpkgs": after_id, "crane": "crane"}},
+                    after_id: {"locked": {
+                        "rev": after_rev, "type": "github", "owner": "example", "repo": "flake",
+                    }},
+                    "crane": {"locked": {"rev": "d" * 40}},
+                }
+                if after_id != "nixpkgs":
+                    after["crane"]["inputs"] = {"nixpkgs": "nixpkgs"}
+                    after["nixpkgs"] = {"locked": {"rev": transitive_rev}}
+                self.assertEqual(self.flake_summary(before, after), expected)
+
+    def test_flake_summary_skips_follows_and_missing_revisions(self):
+        root = {"inputs": {"dep": "dep", "alias": ["dep"], "local": "local"}}
+        before = {"root": root, "dep": {"locked": {"rev": "a" * 40}},
+                  "local": {"locked": {"type": "path"}}}
+        after = {"root": root, "dep": {"locked": {"rev": "b" * 40, "type": "git"}},
+                 "local": {"locked": {"rev": "c" * 40, "type": "git"}}}
+        self.assertEqual(self.flake_summary(before, after), "- **dep**: `aaaaaaa` → `bbbbbbb`\n\n")
 
     def test_update_failures_stream_and_preserve_diagnostics(self):
         log = "update failed\n" + PAYLOAD
