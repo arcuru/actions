@@ -112,12 +112,13 @@ jobs:
     uses: arcuru/actions/.github/workflows/cargo-update.yml@<release-sha>  # vX.Y.Z
     with:
       hold-days: ${{ inputs.hold_days || '7' }}
-    secrets: inherit
+    secrets:
+      PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
 ```
 
 The caller's top-level `permissions:` must grant at least what the reusable workflow's job declares (`contents: write` + `pull-requests: write`); the called job is capped by the caller's grant.
 
-`secrets: inherit` works whether `PAT_TOKEN` is a repo secret or scoped to the environment passed via the `environment:` input. The explicit form `secrets: PAT_TOKEN: ${{ secrets.PAT_TOKEN }}` only resolves repo-scoped secrets — env-scoped secrets read as empty in caller scope and the reusable workflow's `actions/checkout` fails with `Input required and not supplied: token`.
+Pass `PAT_TOKEN` by name rather than forwarding all caller secrets. [GitHub supports named secrets even when they exist only in an environment](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows#using-inputs-and-secrets-in-a-reusable-workflow). In that case, also set `with.environment` as below. The called job selects the environment and gets its secret value. `required: true` checks that the caller passes the secret, not that its value is nonempty.
 
 **Repo using a custom Nix cache** (eidetica-style):
 
@@ -131,7 +132,8 @@ jobs:
       enable-magic-cache: "false"
       extra-substituters: https://cache.eidetica.dev
       extra-trusted-public-keys: cache.eidetica.dev-1:eND5gRJlbnool3ZLCWT2H8kkygWS8JcsU76HYXbWPBI=
-    secrets: inherit
+    secrets:
+      PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
 ```
 
 **`security-audit.yml`** (schedule-triggered, no secrets):
@@ -213,7 +215,8 @@ permissions:
 jobs:
   update-hold:
     uses: arcuru/actions/.github/workflows/update-hold.yml@<release-sha>  # vX.Y.Z
-    secrets: inherit
+    secrets:
+      PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
 ```
 
 ### Wiring the hold gate as a required check
@@ -273,7 +276,7 @@ jobs:
 - `cargo-update` and `security-audit` need `nix develop --command cargo …` to work — i.e. a `flake.nix` with `cargo` (and for security-audit, `cargo-deny`) in the dev shell.
 - `flake-update` needs `flake.nix` + `flake.lock`.
 - `security-audit` needs `.config/deny.toml`.
-- `cargo-update` / `flake-update` / `actions-update` need a fine-grained `PAT_TOKEN` with `contents:write` + `pull-requests:write` on the calling repo. `update-hold` needs one too, but only `pull-requests:write` — it removes a label rather than pushing. Store it as either a repo secret or as an environment secret scoped to the env passed via the `environment:` input — both work with `secrets: inherit`, but an env-scoped secret only resolves if the caller actually passes that `environment:`. (The default `GITHUB_TOKEN` can't trigger downstream workflow runs, which would silently break the deps-hold check.)
+- `cargo-update` / `flake-update` / `actions-update` need a fine-grained `PAT_TOKEN` with `contents:write` + `pull-requests:write` on the calling repo. `update-hold` needs one too, but only `pull-requests:write` — it removes a label rather than pushing. Store it as either a repo secret or an environment secret. For an environment secret, pass the matching `environment:` input as well as the named secret. (The default `GITHUB_TOKEN` can't trigger downstream workflow runs, which would silently break the deps-hold check.)
 - `actions-audit` needs `security-events: write` in the caller's `permissions:` block, on top of `contents: read` + `issues: write`, plus `actions: read` if the calling repo is private. Code scanning must be available on the repo for the SARIF upload to land.
 - The `on-hold` and `dependencies` labels need to exist in the repo (the deps PRs use them).
 - `Allow GitHub Actions to create and approve pull requests` must be enabled in Settings → Actions → General.

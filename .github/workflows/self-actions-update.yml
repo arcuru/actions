@@ -27,7 +27,6 @@ jobs:
     with:
       hold-days: ${{ inputs.hold_days || '7' }}
       environment: automation
-    # Keep inheritance for the required PAT_TOKEN contract: the called job
-    # loads it from automation, so the caller cannot map it explicitly.
-    # The PAT lets update PRs trigger CI.
-    secrets: inherit
+    # The called job gets the PAT from automation so update PRs trigger CI.
+    secrets:
+      PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
