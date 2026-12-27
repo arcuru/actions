@@ -81,17 +81,31 @@ runs:
             ;;
         esac
 
-    - name: Commit and push
+    - name: Commit
       if: steps.check.outputs.changed == 'true'
       shell: bash
       env:
         INPUT_FILES: ${{ inputs.files }}
         COMMIT_MESSAGE: ${{ inputs.commit-message }}
-        BRANCH: ${{ inputs.branch }}
       run: |
         read -ra FILES_ARR <<< "$INPUT_FILES"
         git add -- "${FILES_ARR[@]}"
         git commit -m "$COMMIT_MESSAGE"
+
+    - name: Push
+      if: steps.check.outputs.changed == 'true'
+      shell: bash
+      env:
+        BRANCH: ${{ inputs.branch }}
+        # Use the caller's PAT so pushes trigger CI. Reset inherited helpers
+        # and use gh only for this GitHub host, without writing credentials.
+        GH_TOKEN: ${{ inputs.github-token }}
+        GIT_CONFIG_COUNT: '2'
+        GIT_CONFIG_KEY_0: credential.helper
+        GIT_CONFIG_VALUE_0: ''
+        GIT_CONFIG_KEY_1: credential.${{ github.server_url }}.helper
+        GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+      run: |
         git push --force-with-lease origin "$BRANCH"
 
     - name: Calculate hold date

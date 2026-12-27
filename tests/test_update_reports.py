@@ -54,7 +54,7 @@ class UpdateReports(unittest.TestCase):
             "steps.hold.outputs.days": "7",
         }
         self.env = {
-            **os.environ,
+            # Do not inherit runner credentials or git configuration.
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "RUNNER_TEMP": str(self.runner),
             "GITHUB_OUTPUT": str(self.output),
@@ -80,17 +80,32 @@ esac
 ''')
         self.write_stub("git", '''
 printf 'git %s\\n' "$*" >> "$TEST_COMMANDS"
+if [[ "$1" != push && ( -v GH_TOKEN || -v GITHUB_TOKEN || -v GIT_CONFIG_COUNT ) ]]; then
+  echo 'local git commands must not receive authentication' >&2
+  exit 99
+fi
 case "$*" in
   'diff --shortstat -- Cargo.lock') cat "$TEST_DIFF" ;;
   'diff --quiet -- Cargo.lock') exit 0 ;;
   'diff --quiet -- deps.lock nested/other.lock') exit "$TEST_DIFF_STATUS" ;;
   'add -- deps.lock nested/other.lock') : ;;
   'commit -m chore(deps): update dependencies') : ;;
-  'push --force-with-lease origin deps/test-update-2026-10-03') : ;;
+  'push --force-with-lease origin deps/test-update-2026-10-03')
+    if [[ "$GH_TOKEN" != fake-token || "$GIT_CONFIG_COUNT" != 2 ||
+          "$GIT_CONFIG_KEY_0" != credential.helper || "${GIT_CONFIG_VALUE_0-unset}" != '' ||
+          "$GIT_CONFIG_KEY_1" != "credential.$TEST_SERVER_URL.helper" ||
+          "$GIT_CONFIG_VALUE_1" != '!gh auth git-credential' ]]; then
+      echo 'push requires a token and a server-scoped gh credential helper' >&2
+      exit 99
+    fi ;;
   *) echo "unexpected git invocation: $*" >&2; exit 99 ;;
 esac
 ''')
         self.write_stub("gh", '''
+if [[ "$GH_TOKEN" != fake-token || -v GIT_CONFIG_COUNT ]]; then
+  echo 'PR commands require a token without push credential configuration' >&2
+  exit 99
+fi
 printf 'gh %s %s\\n' "$1" "$2" >> "$TEST_COMMANDS"
 printf '%s\\n' "$@" >> "$TEST_GH_CALLS"
 case "$1 $2" in
@@ -324,6 +339,8 @@ esac
 
     def test_diff_status_gates_publish_steps(self):
         self.context["inputs.files"] = "deps.lock nested/other.lock"
+        # Exercise a non-default server URL so a hardcoded helper host fails.
+        self.context["github.server_url"] = self.env["TEST_SERVER_URL"] = "https://github.example"
         commands = Path(self.env["TEST_COMMANDS"])
         for diff_status, check_status, check_output in [
             (0, 0, "changed=false\n"), (1, 0, "changed=true\n"), (128, 128, ""),
@@ -357,6 +374,23 @@ esac
                 self.assertEqual(output, check_output)
                 if diff_status == 128:
                     self.assertIn(b"git diff failed (exit 128)", result.stderr)
+
+    def test_checkout_does_not_persist_credentials(self):
+        for workflow, job in [
+            ("actions-update", "actions-update"), ("cargo-update", "cargo-update"),
+            ("flake-update", "flake-update"), ("codeberg-mirror", "mirror"),
+        ]:
+            with self.subTest(workflow=workflow):
+                steps = load_steps(f".github/workflows/{workflow}.yml", job)
+                checkout, = [step for step in steps if step.get("uses", "").startswith("actions/checkout@")]
+                inputs = checkout["with"]
+                if job == "mirror":
+                    self.assertEqual(inputs["fetch-depth"], 0)
+                else:
+                    self.assertEqual(inputs["token"], "${{ secrets.PAT_TOKEN }}")
+                    publish = self.step(steps, "Commit and create PR")
+                    self.assertEqual(publish["with"]["github-token"], inputs["token"])
+                self.assertIs(inputs.get("persist-credentials"), False)
 
 
 if __name__ == "__main__":
