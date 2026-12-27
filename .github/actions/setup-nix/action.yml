@@ -54,13 +54,26 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Normalize cache lists
+      id: cache-config
+      shell: bash
+      env:
+        EXTRA_SUBSTITUTERS: ${{ inputs.extra-substituters }}
+        EXTRA_TRUSTED_PUBLIC_KEYS: ${{ inputs.extra-trusted-public-keys }}
+      run: |
+        # Nix expects a whitespace-separated list on one config line per setting.
+        {
+          printf 'substituters=%s\n' "${EXTRA_SUBSTITUTERS//[$'\r\n']/ }"
+          printf 'trusted-public-keys=%s\n' "${EXTRA_TRUSTED_PUBLIC_KEYS//[$'\r\n']/ }"
+        } >> "$GITHUB_OUTPUT"
+
     - name: Install Nix
       uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
       with:
         extra-conf: |
           accept-flake-config = true
-          ${{ inputs.extra-substituters && format('extra-substituters = {0}', inputs.extra-substituters) || '' }}
-          ${{ inputs.extra-trusted-public-keys && format('extra-trusted-public-keys = {0}', inputs.extra-trusted-public-keys) || '' }}
+          ${{ steps.cache-config.outputs.substituters && format('extra-substituters = {0}', steps.cache-config.outputs.substituters) || '' }}
+          ${{ steps.cache-config.outputs.trusted-public-keys && format('extra-trusted-public-keys = {0}', steps.cache-config.outputs.trusted-public-keys) || '' }}
 
     - name: Enable Magic Nix Cache
       if: inputs.enable-magic-cache == 'true'
