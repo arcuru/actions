@@ -7,7 +7,10 @@ Two kinds of things live here:
 - **Composite actions** under `.github/actions/` — small reusable steps callable from any workflow.
 - **Reusable workflows** under `.github/workflows/` — whole workflows callable via `workflow_call`, mostly the dependency-update automation.
 
-Pinning is by full commit SHA, with a trailing version comment that matches the latest release tag.
+In the examples below, replace `<release-sha>` with the full commit SHA that the
+published release tag points to and `vX.Y.Z` with that exact tag. Do not pair an
+unreleased `main` commit with a release tag. Keep the trailing version comment so
+`actions-update` can find the next release.
 
 ## Composite actions
 
@@ -22,10 +25,8 @@ Pinning is by full commit SHA, with a trailing version comment that matches the 
 Reference one from any workflow:
 
 ```yaml
-- uses: arcuru/actions/.github/actions/setup-nix@<sha>  # v0.1.0
+- uses: arcuru/actions/.github/actions/setup-nix@<release-sha>  # vX.Y.Z
 ```
-
-The trailing version comment is required — the `actions-update` workflow uses it to find the next release tag.
 
 ### `setup-nix` inputs
 
@@ -37,7 +38,7 @@ The trailing version comment is required — the `actions-update` workflow uses 
 | `signing-key` | `""` | Nix store signing key PEM body. When paired with `push-target`, the action exposes a `push-args` output containing `nix-fast-build` flags for cache push. |
 | `push-target` | `""` | Cache push destination URL (e.g. `s3://my-cache?region=auto&endpoint=…`). |
 
-Output `push-args` is empty unless both `signing-key` and `push-target` are set; pass it to `nix-fast-build` to push built paths back into the cache in the same step.
+Output `push-args` is empty unless both `signing-key` and `push-target` are set. Pass it to `nix-fast-build` in a subsequent build step to push built paths back into the cache.
 
 The action does not install `nix-fast-build`. Add it to your flake's dev shell and invoke it through `nix develop -c`, so CI and local runs use the same locked version.
 
@@ -50,7 +51,7 @@ Flake PRs show the per-input summary rather than raw Nix download/build output.
 
 ## Reusable workflows
 
-All six follow the same calling convention: each consumer repo ships a thin wrapper that owns the schedule, the wrapper calls the reusable workflow here.
+Each consumer repo uses a thin wrapper that defines when to run and calls the reusable workflow here.
 
 | Workflow | Trigger in wrapper | Secrets | What it does |
 |---|---|---|---|
@@ -65,7 +66,9 @@ All six follow the same calling convention: each consumer repo ships a thin wrap
 
 ### Common inputs
 
-Every reusable workflow accepts these optional overrides (defaults preserve the simplest behaviour):
+Every reusable workflow accepts the optional `runs-on` override.
+All except `dependency-hold` also accept the optional `environment` override.
+For `dependency-hold`, `runs-on` is the only input.
 
 | Input | Default | Purpose |
 |---|---|---|
@@ -82,7 +85,7 @@ Nix-using workflows (cargo-update, flake-update, actions-update, security-audit)
 
 ### Wrapper examples
 
-Drop these into the consumer's `.github/workflows/` directory. Replace `<sha>` with the current `arcuru/actions` commit SHA and `vX.Y.Z` with the matching tag.
+Drop these into the consumer's `.github/workflows/` directory.
 
 **`cargo-update.yml`** (also the pattern for `flake-update`, `actions-update`):
 
@@ -106,7 +109,7 @@ permissions:
 
 jobs:
   cargo-update:
-    uses: arcuru/actions/.github/workflows/cargo-update.yml@<sha>  # vX.Y.Z
+    uses: arcuru/actions/.github/workflows/cargo-update.yml@<release-sha>  # vX.Y.Z
     with:
       hold-days: ${{ inputs.hold_days || '7' }}
     secrets: inherit
@@ -121,7 +124,7 @@ The caller's top-level `permissions:` must grant at least what the reusable work
 ```yaml
 jobs:
   cargo-update:
-    uses: arcuru/actions/.github/workflows/cargo-update.yml@<sha>  # vX.Y.Z
+    uses: arcuru/actions/.github/workflows/cargo-update.yml@<release-sha>  # vX.Y.Z
     with:
       runs-on: ubicloud-standard-2
       environment: automation
@@ -147,8 +150,7 @@ permissions:
 
 jobs:
   audit:
-    uses: arcuru/actions/.github/workflows/security-audit.yml@<sha>  # vX.Y.Z
-    secrets: inherit
+    uses: arcuru/actions/.github/workflows/security-audit.yml@<release-sha>  # vX.Y.Z
 ```
 
 **`actions-audit.yml`** (schedule-triggered, no secrets, but needs the code-scanning grant):
@@ -168,8 +170,7 @@ permissions:
 
 jobs:
   audit:
-    uses: arcuru/actions/.github/workflows/actions-audit.yml@<sha>  # vX.Y.Z
-    secrets: inherit
+    uses: arcuru/actions/.github/workflows/actions-audit.yml@<release-sha>  # vX.Y.Z
 ```
 
 `security-events: write` is what lets the job upload the `zizmor` SARIF to code scanning. A reusable workflow's job permissions are capped by the caller's grant, so a caller that omits it does not merely skip the upload — GitHub refuses to start the run and the job ends as `startup_failure`.
@@ -192,8 +193,7 @@ permissions:
 
 jobs:
   hold:
-    uses: arcuru/actions/.github/workflows/dependency-hold.yml@<sha>  # vX.Y.Z
-    secrets: inherit
+    uses: arcuru/actions/.github/workflows/dependency-hold.yml@<release-sha>  # vX.Y.Z
 ```
 
 **`update-hold.yml`** (schedule-triggered; needs `PAT_TOKEN`, see below):
@@ -212,7 +212,7 @@ permissions:
 
 jobs:
   update-hold:
-    uses: arcuru/actions/.github/workflows/update-hold.yml@<sha>  # vX.Y.Z
+    uses: arcuru/actions/.github/workflows/update-hold.yml@<release-sha>  # vX.Y.Z
     secrets: inherit
 ```
 
@@ -258,7 +258,7 @@ permissions:
 
 jobs:
   mirror:
-    uses: arcuru/actions/.github/workflows/codeberg-mirror.yml@<sha>  # vX.Y.Z
+    uses: arcuru/actions/.github/workflows/codeberg-mirror.yml@<release-sha>  # vX.Y.Z
     with:
       environment: mirror
       destination: git@codeberg.org:arcuru/<repo>.git
@@ -444,13 +444,12 @@ refuses conflicting SHAs, notes or release metadata. It never moves tags or edit
 existing releases. Do not rerun against a different commit or delete a tag to
 work around a conflict; investigate it instead.
 
-Consumers should pin a full SHA *with* a matching published version comment so the
-`actions-update` workflow can bump them. Maintainers do not need to re-pin
-`scan-pins` or `verify-pins` when cutting a release: `actions-audit` and
-`update-hold` use [self-repository references][self-syntax] (`$/`) to load both
-actions from the commit of the reusable workflow.
+Consumers need to update their pin to a release that contains the changes, even
+for internal workflow or action updates. [Self-repository references][self-syntax]
+(`$/`) resolve at the reusable workflow's pinned commit and need no separate
+pin bumps.
 
-Breaking changes (input renames, removed secrets, schema changes) bump the major version. Most updates are SHA-pin bumps inside the reusable workflows or composite-action body changes — those don't require consumers to act.
+Breaking changes (input renames, removed secrets, schema changes) bump the major version.
 
 ## Known limitations
 
